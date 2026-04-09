@@ -1,0 +1,59 @@
+# macOS
+.DS_Store
+
+# Streamlit
+.streamlit/secrets.toml
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+env/
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+share/python-wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+MANIFEST
+
+# Data
+*.csv
+*.csv.gz
+
+# Images (if you don't want to commit output images)
+# *.png
+# *.jpg
+
+# IDE / Editor
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# Virtual Environments
+venv/
+.venv/
+env/
+.env/
+pip-log.txt
+pip-delete-this-directory.txt
+
+# Temp files
+~$*.docx
+
+# 忽略大文件与安装包
+*.exe
+gjzqqmt/QMT操作说明文档/国金QMT极速策略交易系统-操作说明.pdf
