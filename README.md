@@ -1,35 +1,50 @@
-# open-hat
+# 🎩 Open-hat: A-share & H-share Trading Strategy Engine
 
 ![Platform Overview](assets/overview.png)
 
-> **Note:** The "Individual Stock Analysis" (financial statement analysis) and "NLP-driven public opinion analysis" modules mentioned below are currently in active development and will be released in future updates.
+> **🚀 Work in Progress (WIP) Notice**
+> Please note that the **Individual Stock Fundamental Analysis** and the **NLP-Driven Public Opinion Quantifier** modules mentioned below are currently in active development. They will be rolled out in upcoming releases.
 
-## Introduction
+## 📖 Introduction: Democratizing Financial Trading
 
-I have been committed to promoting financial equality through mathematical models and methods. 
-During the winter break, I took one more step in advancing financial equality by creating practical investment tools based on mathematical models and indices for individual investors. I built a web-based one-stop trading assistant (open-hat) covering both A-shares and H-shares, aimed to consolidate fragmented information and raw data into a logically structured interface, thereby simplifying user operations. I achieved two major accomplishments in this project. Firstly, I coupled general financial statement analysis with an “interactive” strategy generation module, enabling workflow-assisted guidance for users to develop and refine their investment approaches, thereby naturally developing personalized trading logic. Secondly, I greatly improved my coding skills by studying the open-source framework of a news hotspot tracking website on GitHub, adapting and enhancing its text processing logic, and developing an NLP model that can quantify news and public opinions in real time. The beta version of my “open hat” has been open-sourced on GitHub (https://github.com/Zhichen-Zheng/open-hat). With its assistance, an individual investor can complete professional-level stock analysis tasks in just a few hours, whereas similar work previously required a professional team 3-5 days to finish.
+At its core, **Open-hat** was built with a singular mission: *promoting financial equality through accessible mathematical models and systematic logic.*
 
-## Features Showcase
+Historically, professional stock analysis required teams of institutional analysts working 3 to 5 days to synthesize fragmented data. **Open-hat** bridges this gap for individual investors. It is a web-based, one-stop trading assistant specifically designed for A-shares and H-shares, consolidating raw market data into an intuitive, logically structured interface. With this platform, individual investors can perform institutional-grade analysis in just a few hours.
 
-### Real-time Monitor Dashboard
-Visualizes market data and multi-period technical indicators for informed decision-making.
+### 🌟 Key Highlights & Achievements
+
+1. **Interactive Strategy Generation:** We've coupled general financial statement analysis with an interactive workflow. Rather than simply providing raw numbers, the platform actively guides users to develop, execute, and refine their own investment approaches, naturally fostering a disciplined, personalized trading logic.
+2. **Real-time NLP Sentiment Engine (WIP):** By adapting and enhancing an open-source news tracking framework, we are engineering a text-processing engine capable of quantifying news hotspots and public sentiment in real time, translating market chatter into actionable quantitative indicators.
+
+---
+
+## 💻 Features Showcase
+
+### 1. Real-time Monitor Dashboard
+Visualizes market data and multi-period technical indicators for informed, split-second decision-making.
 ![Monitor Dashboard](assets/monitor.png)
 
-### Interactive Strategy Configuration
-Allows users to intuitively customize risk appetite, time horizon, and capital management rules.
+### 2. Interactive Strategy Configuration
+Allows users to intuitively customize risk appetite, time horizon, and capital management rules with clear visual boundaries.
 ![Strategy Configuration](assets/configuration.png)
 
-### Deep Analysis Report
-Generates professional-grade reports with scoring systems, execution plans, and risk/reward analyses.
+### 3. Deep Analysis Report
+Generates professional-grade reports featuring AlphaSignal scoring systems, concrete execution plans, and risk/reward analyses.
 ![Deep Analysis Report](assets/report.png)
 
-## Future Roadmap
+---
 
-Next, I plan to optimize the financial statement analysis module by integrating LLM-powered tools. The system will assist users in identifying and marking abnormal or mismatched data while providing risk warnings, thereby significantly reducing trading misjudgment. Additionally, I am particularly interested in how to capture high-value information while effectively reducing noise and maintaining the simplicity of system logic and strategies. This is the very question I've asked myself most frequently throughout my practice.
+## 🔮 Future Roadmap
 
-## Acknowledgements & References
+Moving forward, our primary focus is to supercharge the fundamental analysis module using **LLM-powered tools**. This enhancement will proactively assist users in identifying abnormal financial data, cross-referencing mismatched metrics, and issuing automated risk warnings to drastically reduce trading misjudgments. 
 
-We would like to reference and thank the following open-source projects for their inspiration and contributions:
+Ultimately, the driving philosophy behind all future Open-hat developments is to answer the most critical question in trading: *How do we capture the highest-value market information while ruthlessly eliminating noise, yet still preserving the sheer simplicity of our core logic?*
+
+---
+
+## 🤝 Acknowledgements & References
+
+We would like to reference and sincerely thank the following open-source projects for their inspiration and architectural foundations:
 1. [ZhuLinsen/daily_stock_analysis](https://github.com/ZhuLinsen/daily_stock_analysis)
 2. [luokerenx4/OpenAlice](https://github.com/luokerenx4/OpenAlice)
 3. [virattt/ai-hedge-fund](https://github.com/virattt/ai-hedge-fund)
