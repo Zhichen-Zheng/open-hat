@@ -1,6 +1,6 @@
 # Open-hat: A-share & H-share Trading Strategy Engine
 
-<!-- ![Platform Overview](assets/overview.png) -->
+![Platform Overview](assets/overview.png)
 
 > **Work in Progress (WIP) Notice**
 > Please note that the **Individual Stock Fundamental Analysis** and the **NLP-Driven Public Opinion Quantifier** modules mentioned below are currently in active development. They will be rolled out in upcoming releases.
@@ -22,15 +22,15 @@ Historically, professional stock analysis required teams of institutional analys
 
 ### 1. Real-time Monitor Dashboard
 Visualizes market data and multi-period technical indicators for informed, split-second decision-making.
-<!-- ![Monitor Dashboard](assets/monitor.png) -->
+![Monitor Dashboard](assets/monitor.png)
 
 ### 2. Interactive Strategy Configuration
 Allows users to intuitively customize risk appetite, time horizon, and capital management rules with clear visual boundaries.
-<!-- ![Strategy Configuration](assets/configuration.png) -->
+![Strategy Configuration](assets/configuration.png)
 
 ### 3. Deep Analysis Report
 Generates professional-grade reports featuring AlphaSignal scoring systems, concrete execution plans, and risk/reward analyses.
-<!-- ![Deep Analysis Report](assets/report.png) -->
+![Deep Analysis Report](assets/report.png)
 
 ---
 
