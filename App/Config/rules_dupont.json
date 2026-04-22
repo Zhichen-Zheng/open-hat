@@ -1,0 +1,83 @@
+{
+  "dupont_schema": {
+    "engine_mode": "5_step_zscore_hardcore",
+    "base_metrics_required": [
+      "core_net_profit", 
+      "pre_tax_profit", 
+      "operating_revenue", 
+      "total_assets", 
+      "total_equity", 
+      "operating_cash_flow",
+      "income_tax_expense", 
+      "interest_expense"
+    ],
+    "nodes": [
+      {
+        "id": "cash_profitability",
+        "name": "利润现金含量 (Cash Validation)",
+        "formula": "operating_cash_flow / core_net_profit",
+        "use_zscore": false,
+        "diagnostic_scale": [
+          {"level": "excellent", "condition": "val >= 1.0", "alert": "🟢", "msg": "现金净流入大于核心净利，主业造血极强，无账面富贵风险。"},
+          {"level": "warning", "condition": "val >= 0.6 and val < 1.0", "alert": "🟡", "msg": "现金流及格，但可能存在一定的应收款项滞库现象。"},
+          {"level": "danger", "condition": "val < 0.6", "alert": "🔴", "msg": "高危警告：严重缺乏现金支撑，账面利润面临暴雷风险！"}
+        ]
+      },
+      {
+        "id": "tax_burden",
+        "name": "税收负担 (Tax Burden)",
+        "formula": "core_net_profit / pre_tax_profit",
+        "use_zscore": false,
+        "diagnostic_scale": [
+          {"level": "excellent", "condition": "val >= 0.85", "alert": "🟢", "msg": "税负压力低，可能正享受高新企业税收优惠。"},
+          {"level": "warning", "condition": "val >= 0.70 and val < 0.85", "alert": "🟡", "msg": "正常企业标准税负水平 (约15%-25%)。"},
+          {"level": "danger", "condition": "val < 0.70", "alert": "🔴", "msg": "税负压力极大，大幅吞噬了业务利润。"}
+        ]
+      },
+      {
+        "id": "interest_burden",
+        "name": "利息负担 (Interest Burden)",
+        "formula": "pre_tax_profit / (pre_tax_profit + interest_expense)",
+        "use_zscore": false,
+        "diagnostic_scale": [
+          {"level": "excellent", "condition": "val >= 0.90", "alert": "🟢", "msg": "利息支出可忽略不计，财务结构极度稳健。"},
+          {"level": "warning", "condition": "val >= 0.60 and val < 0.90", "alert": "🟡", "msg": "背负一定的债务杠杆，利息支出处于可控范围。"},
+          {"level": "danger", "condition": "val < 0.60", "alert": "🔴", "msg": "被债务利息严重拖垮，大半利润都在“给银行打工”。"}
+        ]
+      },
+      {
+        "id": "operating_margin",
+        "name": "营业利润率 (Operating Margin)",
+        "formula": "(pre_tax_profit + interest_expense) / operating_revenue",
+        "use_zscore": true,
+        "diagnostic_scale": [
+          {"level": "excellent", "condition": "val >= 1.0", "alert": "🟢", "msg": "盈利能力领先行业均值达1个标准差(前16%)，拥有极深护城河。"},
+          {"level": "warning", "condition": "val >= -0.5 and val < 1.0", "alert": "🟡", "msg": "盈利能力围绕行业中枢波动，符合均值回归预期。"},
+          {"level": "danger", "condition": "val < -0.5", "alert": "🔴", "msg": "大幅落后行业平均盈利水平，产品可能陷入恶性价格战。"}
+        ]
+      },
+      {
+        "id": "asset_turnover",
+        "name": "资产周转率 (Asset Turnover)",
+        "formula": "operating_revenue / avg_total_assets",
+        "use_zscore": true,
+        "diagnostic_scale": [
+          {"level": "excellent", "condition": "val >= 1.0", "alert": "🟢", "msg": "运营极其高效，资产周转率超越行业一众对手。"},
+          {"level": "warning", "condition": "val >= -0.5 and val < 1.0", "alert": "🟡", "msg": "运营效率中规中矩，符合行业常态。"},
+          {"level": "danger", "condition": "val < -0.5", "alert": "🔴", "msg": "资产极其沉重且低效，面临产能过剩或库存积压。"}
+        ]
+      },
+      {
+        "id": "equity_multiplier",
+        "name": "权益乘数 (Equity Multiplier)",
+        "formula": "avg_total_assets / avg_total_equity",
+        "use_zscore": true,
+        "diagnostic_scale": [
+          {"level": "danger", "condition": "val >= 2.0", "alert": "🔴", "msg": "行业逆风区：杠杆疯狂高企，财务风险处于危险边缘。"},
+          {"level": "warning", "condition": "val >= 0 and val < 2.0", "alert": "🟡", "msg": "合理利用杠杆撬动收益。"},
+          {"level": "excellent", "condition": "val < 0", "alert": "🟢", "msg": "靠着极低甚至零杠杆傲视群雄，资产极其纯粹。"}
+        ]
+      }
+    ]
+  }
+}

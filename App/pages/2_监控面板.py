@@ -5,8 +5,11 @@ import requests
 import time
 import plotly.graph_objects as go
 from Core.engine import QuantEngine
+from Core.data_provider import DataFactory
 import os
 import sys
+import warnings
+warnings.filterwarnings('ignore')
 
 # --- Language & Translation Setup ---
 sys.path.append(os.path.join(os.path.dirname(__file__), '..'))
@@ -17,16 +20,22 @@ except ImportError:
     # Fallback if path issue
     TRANSLATIONS = {"en": {}, "zh": {}}
 
-if 'language' not in st.session_state:
+# --- Language & Translation Setup ---
+if 'lang' in st.query_params:
+    st.session_state['language'] = st.query_params['lang']
+elif 'language' not in st.session_state:
     st.session_state['language'] = 'en'
 
 T = TRANSLATIONS[st.session_state['language']]
+
+# --- 接收全局状态路由 ---
+current_code = st.session_state.get('global_stock_code', '600519')
 
 # 配置
 ST_CONFIG = {
     "page_title": f"{T.get('page_title', 'Tencent Quant')} - Dashboard",
     "mock_url": "http://localhost:8888/get_tick",
-    "stock_code": "00700.HK",
+    "stock_code": current_code,
     "history_data": "../../Pt.1 Quant Assist/data/raw/yahoo_daily.csv"
 }
 
@@ -69,7 +78,7 @@ INDICATOR_INFO = {
     }
 }
 
-st.set_page_config(page_title=ST_CONFIG["page_title"], layout="wide")
+st.set_page_config(page_title=ST_CONFIG["page_title"], layout="wide", initial_sidebar_state="collapsed")
 
 # 初始化引擎
 engine = QuantEngine()
@@ -83,17 +92,17 @@ def fetch_realtime_data(url):
         return None
     return None
 
-def load_history():
-    df = pd.read_csv(os.path.join(os.path.dirname(__file__), ST_CONFIG["history_data"]))
-    # 过滤掉非日期行（处理 CSV 中可能存在的代码行）
-    df['date'] = pd.to_datetime(df['date'], errors='coerce')
-    df = df.dropna(subset=['date'])
-    # 确保数值列正确加载
-    for col in ['open', 'high', 'low', 'close', 'volume']:
-        df[col] = pd.to_numeric(df[col], errors='coerce')
-    df = df.dropna(subset=['close'])
-    df = df.sort_values('date')
+def load_history(stock_code):
+    df = DataFactory.get_daily_bars(stock_code)
+    # Ensure correct index and datetime formats as expected by the dashboard
+    if not df.empty:
+        df['date'] = pd.to_datetime(df['date'], errors='coerce')
+        df = df.dropna(subset=['date'])
+        for col in ['open', 'high', 'low', 'close', 'volume']:
+            df[col] = pd.to_numeric(df[col], errors='coerce')
+        df = df.dropna(subset=['close']).sort_values('date')
     return df
+
 
 def resample_data(df, period_key):
     """
@@ -117,15 +126,15 @@ def resample_data(df, period_key):
     p_code = period_map.get(period_key, 'D')
 
     if p_code == 'W':
-        # 降采样为周线
+        # 降采样为周线 (锚点设为周五，避开 Plotly 的周末 rangebreaks 遮罩)
         logic = {'open': 'first', 'high': 'max', 'low': 'min', 'close': 'last', 'volume': 'sum'}
-        df_resampled = df.resample('W').agg(logic).dropna()
+        df_resampled = df.resample('W-FRI').agg(logic).dropna()
         df_resampled = df_resampled.reset_index()
     
     elif p_code == 'M':
-         # 降采样为月线
+         # 降采样为月线 (锚点设为 Business Month End，避开月末正好是周末的遮罩黑洞)
         logic = {'open': 'first', 'high': 'max', 'low': 'min', 'close': 'last', 'volume': 'sum'}
-        df_resampled = df.resample('M').agg(logic).dropna()
+        df_resampled = df.resample('BM').agg(logic).dropna()
         df_resampled = df_resampled.reset_index()
         
     elif p_code == 'D':
@@ -149,9 +158,27 @@ def resample_data(df, period_key):
 render_top_nav()
 
 st.sidebar.title(T['dash_settings'])
-mode = st.sidebar.selectbox(T['dash_mode'], [T['dash_mode_realtime'], T['dash_mode_history']])
+st.sidebar.markdown("---")
+
+# --- 侧边栏输入状态双向绑定 ---
+def on_monitor_stock_change():
+    new_code = st.session_state['monitor_stock_input'].strip()
+    if new_code:
+        st.session_state['global_stock_code'] = new_code
+
+if st.session_state.get('monitor_stock_input') != current_code:
+    st.session_state['monitor_stock_input'] = current_code
+
+st.sidebar.text_input(
+    "Target Security",
+    key="monitor_stock_input",
+    help="Update global tracking target",
+    on_change=on_monitor_stock_change
+)
+
+mode = st.sidebar.selectbox(T['dash_mode'], [T['dash_mode_realtime'], T['dash_mode_history']], key="monitor_mode")
 # 只有在 Real-time 模式下才显示刷新率，但这其实主要影响顶部 Price 的刷新
-refresh_rate = st.sidebar.slider(T['dash_refresh'], 1, 10, 3)
+refresh_rate = st.sidebar.slider(T['dash_refresh'], 1, 10, 3, key="monitor_refresh_rate")
 
 st.sidebar.markdown("---")
 st.sidebar.subheader(T['dash_indicators'])
@@ -161,9 +188,14 @@ selected_indicators = []
 for ind, info in INDICATOR_INFO.items():
     # 构建 Tooltip 内容
     tooltip_text = f"**Def**: {info['def']}\n\n**Usage**: {info['how']}\n\n**Pair**: {info['pair']}"
-    # 默认选中 MACD 和 BB
-    default_val = True if ind in ["MACD", "Bollinger Bands", "Volume"] else False
-    if st.sidebar.checkbox(ind, value=default_val, help=tooltip_text):
+    
+    chk_key = f"monitor_check_{ind}"
+    # 初始化跨页面记忆状态
+    if chk_key not in st.session_state:
+        st.session_state[chk_key] = True if ind in ["MACD", "Bollinger Bands", "Volume"] else False
+        
+    # 双向绑定，显式传入 key 避免生命周期锁死
+    if st.sidebar.checkbox(ind, value=st.session_state[chk_key], key=chk_key, help=tooltip_text):
         selected_indicators.append(ind)
 
 # Main Title
@@ -287,7 +319,7 @@ def show_realtime_metrics():
         col_metrics[1].metric(T['dash_vol'], f"{tick['volume']}")
         col_metrics[2].caption(f"{T['dash_update']}{tick['time'].split(' ')[1]}")
     else:
-        st.error(T['dash_connecting'])
+        pass # Temporarily hide the 'Connecting to Data Bridge...' error box
 
 if mode == T['dash_mode_realtime']:
     # 1. 顶部 Metrics (使用 fragment 独立刷新)
@@ -296,47 +328,58 @@ if mode == T['dash_mode_realtime']:
     st.markdown("---")
 
     # 2. 下方图表区域 (保持静态，除非手动交互)
-    # 加载历史数据 (仅加载一次)
-    if 'hist_df' not in st.session_state:
-        st.session_state['hist_df'] = load_history()
-    hist_df = st.session_state['hist_df']
-
-    # 渲染图表
-    render_chart_block("rt_main", "Main", hist_df)
+    # 加载历史数据 (仅加载一次, 绑定 stock_code 作为缓存判定)
+    hist_key = f"hist_df_{current_code}"
+    if hist_key not in st.session_state:
+        # Clear old session states when target changes to save memory
+        keys_to_delete = [k for k in st.session_state.keys() if k.startswith('hist_df_')]
+        for k in keys_to_delete:
+            del st.session_state[k]
+        st.session_state[hist_key] = load_history(current_code)
+        
+    hist_df = st.session_state[hist_key]
     
-    sub_indicators = [i for i in selected_indicators if i not in ["Bollinger Bands"]]
-    for ind in sub_indicators:
-        render_chart_block(f"rt_{ind}", ind, hist_df)
+    if hist_df.empty or len(hist_df) < 30:
+        st.warning(f"⚠️ data is insufficient for {current_code}. Please use the side panel to search for another ticker.")
+    else:
+        # 渲染图表
+        render_chart_block("rt_main", "Main", hist_df)
+        
+        sub_indicators = [i for i in selected_indicators if i not in ["Bollinger Bands"]]
+        for ind in sub_indicators:
+            render_chart_block(f"rt_{ind}", ind, hist_df)
 
     # 移除 st.rerun()，因为有了 @st.fragment，metrics 会自己动，图表则保持静止。
 
 elif mode == T['dash_mode_history']:
-    hist_df = load_history()
-    
-    # 1. Main Chart
-    render_chart_block("hist_main", "Main", hist_df)
-    
-    # 2. Sub Charts
-    sub_indicators = [i for i in selected_indicators if i not in ["Bollinger Bands"]]
-    for ind in sub_indicators:
-        render_chart_block(f"hist_{ind}", ind, hist_df)
-    
-    # Signal Log (Global)
-    st.write(f"### {T['dash_signal_log']}")
-    full_df = engine.compute_indicators(hist_df)
-    full_df = engine.generate_signals(full_df)
-    mask = (full_df['date'] >= '2026-01-01') & (full_df['date'] <= '2026-02-01')
-    
-    display_cols = ['date', 'close', 'signal', 'reason']
-    # Rename columns for display
-    df_show = full_df[mask][display_cols].tail(20)
-    
-    if st.session_state['language'] == 'zh':
-        df_show = df_show.rename(columns={
-            'date': T['dash_col_date'],
-            'close': T['dash_col_close'],
-            'signal': T['dash_col_signal'],
-            'reason': T['dash_col_reason']
-        })
+    hist_df = load_history(current_code)
+    if hist_df.empty or len(hist_df) < 30:
+        st.warning(f"⚠️ data is insufficient for {current_code}. Please use the side panel to search for another ticker.")
+    else:
+        # 1. Main Chart
+        render_chart_block("hist_main", "Main", hist_df)
         
-    st.dataframe(df_show)
+        # 2. Sub Charts
+        sub_indicators = [i for i in selected_indicators if i not in ["Bollinger Bands"]]
+        for ind in sub_indicators:
+            render_chart_block(f"hist_{ind}", ind, hist_df)
+        
+        # Signal Log (Global)
+        st.write(f"### {T['dash_signal_log']}")
+        full_df = engine.compute_indicators(hist_df)
+        full_df = engine.generate_signals(full_df)
+        mask = (full_df['date'] >= '2026-01-01') & (full_df['date'] <= '2026-02-01')
+        
+        display_cols = ['date', 'close', 'signal', 'reason']
+        # Rename columns for display
+        df_show = full_df[mask][display_cols].tail(20)
+        
+        if st.session_state['language'] == 'zh':
+            df_show = df_show.rename(columns={
+                'date': T['dash_col_date'],
+                'close': T['dash_col_close'],
+                'signal': T['dash_col_signal'],
+                'reason': T['dash_col_detail']
+            })
+            
+        st.dataframe(df_show, use_container_width=True, hide_index=True)

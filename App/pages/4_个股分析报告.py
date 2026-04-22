@@ -1,725 +1,383 @@
+# coding:utf-8
 import streamlit as st
+import pandas as pd
 import sys
 import os
-import plotly.graph_objects as go
-import pandas as pd
-import numpy as np
 
-# --- Setup Path ---
+# 导入业务层
 sys.path.append(os.path.join(os.path.dirname(__file__), '..'))
+from Core.data_manager import StockDataManager
+from Core.stock_analyzer import StockFundamentalAnalyzer
+from navbar import render_top_nav
+from translations import TRANSLATIONS
 
-# --- Language & Translation Setup ---
-try:
-    from translations import TRANSLATIONS
-except ImportError:
-    TRANSLATIONS = {"en": {}, "zh": {}}
+# 动态语言读取：每次渲染都即时读取 session_state，确保切换语言后立即生效
+def get_T():
+    lang = st.session_state.get('language', 'en')
+    return TRANSLATIONS[lang]
 
-if 'language' not in st.session_state:
+# 页面配置 (页面标题使用当前语言)
+st.set_page_config(page_title=get_T()['fa_page_title'], layout="wide", initial_sidebar_state="collapsed")
+# 语言初始化
+if 'lang' in st.query_params:
+    st.session_state['language'] = st.query_params['lang']
+elif 'language' not in st.session_state:
     st.session_state['language'] = 'en'
 
-T = TRANSLATIONS[st.session_state['language']]
+# ==========================================
+# 0. UI Visual Optimization (Bloomberg & React-bits Style)
+# ==========================================
+def inject_bloomberg_css():
+    st.markdown("""
+        <style>
+        /* 极致空间压缩 */
+        .block-container{padding-top:1.5rem!important;padding-bottom:1rem!important;padding-left:2rem!important;padding-right:2rem!important;max-width:95%!important;}
+        /* 隐藏流俗标记 */
+        #MainMenu{visibility:hidden;}header{visibility:hidden;}footer{visibility:hidden;}
 
-from navbar import render_top_nav
-from Core.market_analysis import MarketAnalyzer
+        /* ═══ 杜邦证据链卡片 (全局提权注入，防 Markdown 过滤) ═══ */
+        .evidence-row{display:flex!important;align-items:center!important;background-color:#15171B;border:1px solid #2D3748;border-radius:6px;margin-bottom:12px;padding:16px 24px;transition:background-color .2s,border-color .2s;border-left:4px solid transparent;}
+        .evidence-row:hover{background-color:#1A202C;border-color:#4A5568;}
+        .status-excellent{border-left-color:#48BB78!important;}
+        .status-warning{border-left-color:#ECC94B!important;}
+        .status-danger{border-left-color:#F56565!important;}
+        .val-excellent{color:#48BB78;}
+        .val-warning{color:#ECC94B;}
+        .val-danger{color:#F56565;}
+        .evidence-left{flex:0 0 280px!important;padding-right:20px;border-right:1px solid rgba(255,255,255,.05);}
+        .evidence-right{flex:1!important;padding-left:40px;}
+        .metric-name{font-size:13px;color:#A0AEC0;margin-bottom:6px;font-weight:600;text-transform:uppercase;letter-spacing:.5px;}
+        .metric-value-container{display:flex;align-items:baseline;gap:12px;}
+        .metric-val{font-size:26px;font-weight:700;}
+        .z-tag{font-size:11px;padding:2px 6px;border-radius:4px;background-color:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.08);color:#CBD5E0;font-family:monospace;}
+        .insight-msg{color:#E2E8F0;font-size:14px;line-height:1.6;margin-bottom:8px;font-weight:400;}
+        .insight-meta{font-size:12px;color:#718096;margin-bottom:4px;}
+        .insight-formula{font-size:11px;color:#4A5568;font-family:monospace;}
 
-# --- Page Config ---
-st.set_page_config(page_title=T['report_stock_title'], layout="wide", initial_sidebar_state="collapsed")
-render_top_nav()
+        /* ═══ F-Score 九宫格 (全局提权注入) ═══ */
+        .fscore-grid{display:grid!important;grid-template-columns:repeat(3,1fr);gap:12px;margin-top:8px;}
+        .fscore-card{background:#15171B;border:1px solid #2D3748;border-radius:6px;padding:16px 18px;transition:border-color .2s,background .2s;}
+        .fscore-card:hover{background:#1A202C;border-color:#4A5568;}
+        .fscore-card.pass{background:#0d2b1a;border-color:#276749;}
+        .fscore-card.pass:hover{background:#133a22;border-color:#48BB78;}
+        .fscore-card.fail{background:#1a0d0d;border-color:#742A2A;}
+        .fscore-card.fail:hover{background:#2d1010;border-color:#F56565;}
+        .fscore-status{font-size:22px;margin-bottom:8px;}
+        .fscore-name{font-size:13px;font-weight:700;color:#E2E8F0;margin-bottom:4px;}
+        .fscore-cat{font-size:10px;color:#4A5568;text-transform:uppercase;letter-spacing:.5px;margin-bottom:8px;}
+        .fscore-desc{font-size:12px;color:#718096;line-height:1.5;}
+        </style>
+    """, unsafe_allow_html=True)
 
-# --- State Management ---
-if 'stock_analysis_page' not in st.session_state:
-    st.session_state['stock_analysis_page'] = 'menu'
-
-def set_page(page_name):
-    st.session_state['stock_analysis_page'] = page_name
-
-# =====================================================
-# CUSTOM CSS — Bloomberg Terminal Style
-# =====================================================
-st.markdown("""
-<style>
-    .stApp {
-        background-color: #0e1117; 
-        font-family: 'SF Pro Display', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
-    }
+# ==========================================
+# 1. 数据流管道对接 (Data Pipeline Wiring)
+# ==========================================
+def fetch_and_analyze(stock_code: str, strictness: float):
+    dm = StockDataManager()
+    analyzer = StockFundamentalAnalyzer()
     
-    @keyframes fadeInUp {
-        from { opacity: 0; transform: translate3d(0, 40px, 0); }
-        to { opacity: 1; transform: translate3d(0, 0, 0); }
-    }
-    
-    .hero-container {
-        padding: 2rem 2rem 3rem 2rem;
-        text-align: center;
-        animation: fadeInUp 1.2s ease-out;
-    }
-    .hero-title {
-        font-size: 3.5rem;
-        font-weight: 700;
-        background: linear-gradient(120deg, #ffffff 0%, #a0a0a0 100%);
-        -webkit-background-clip: text;
-        -webkit-text-fill-color: transparent;
-        margin-bottom: 0.5rem;
-        letter-spacing: -1px;
-    }
-    .hero-subtitle {
-        font-size: 1.2rem;
-        color: #888;
-        font-weight: 300;
-        margin-bottom: 2rem;
-    }
-
-    /* Status Dots */
-    .status-dot {
-        display: inline-block;
-        width: 10px;
-        height: 10px;
-        border-radius: 50%;
-        margin-right: 6px;
-        vertical-align: middle;
-    }
-    .status-green  { background-color: #4CAF50; }
-    .status-yellow { background-color: #FFC107; }
-    .status-red    { background-color: #F44336; }
-
-    /* Verdict Badge */
-    .verdict-badge {
-        display: inline-block;
-        padding: 5px 18px;
-        border-radius: 20px;
-        font-weight: bold;
-        font-size: 1rem;
-        margin-top: 10px;
-    }
-    .verdict-buy  { background-color: rgba(76, 175, 80, 0.2); color: #4CAF50; border: 1px solid #4CAF50; }
-    .verdict-hold { background-color: rgba(255, 193, 7, 0.2); color: #FFC107; border: 1px solid #FFC107; }
-    .verdict-sell { background-color: rgba(244, 67, 54, 0.2); color: #F44336; border: 1px solid #F44336; }
-
-    /* Section Headers */
-    .section-header {
-        font-size: 1.3rem;
-        font-weight: 600;
-        color: #e0e0e0;
-        margin-bottom: 0.5rem;
-        letter-spacing: -0.3px;
-    }
-
-    /* Logic Box details (borders removed for st.container) */
-    .logic-title {
-        font-size: 1.15rem;
-        font-weight: bold;
-        color: #4CAF50;
-        margin-bottom: 12px;
-    }
-    .logic-text {
-        font-size: 0.95rem;
-        color: #ccc;
-        line-height: 1.7;
-    }
-    .logic-quote {
-        border-left: 3px solid #4CAF50;
-        padding-left: 15px;
-        margin: 12px 0;
-        font-style: italic;
-        color: #ddd;
-    }
-
-    /* Signal Tag */
-    .signal-tag {
-        display: inline-block;
-        padding: 3px 10px;
-        border-radius: 4px;
-    }
-    .signal-bullish  { background: rgba(76,175,80,0.15); color: #4CAF50; }
-    .signal-neutral  { background: rgba(255,193,7,0.15); color: #FFC107; }
-    .signal-bearish  { background: rgba(244,67,54,0.15); color: #F44336; }
-
-    /* Deep-dive metric card: tight centered group */
-    div[data-testid="stMetric"] {
-        padding: 8px 12px;
-        height: 100%;
-        display: flex;
-        flex-direction: column;
-        justify-content: center;
-        align-items: center;
-        gap: 4px;
-    }
-
-    /* Metric label (indicator name) */
-    div[data-testid="stMetricLabel"] {
-        width: 100%;
-        display: flex;
-        justify-content: center;
-    }
-    div[data-testid="stMetricLabel"] > div,
-    div[data-testid="stMetricLabel"] p,
-    div[data-testid="stMetricLabel"] label {
-        font-size: 1.1rem !important;
-        font-weight: 600 !important;
-        color: #ddd !important;
-        text-align: center !important;
-        justify-content: center !important;
-    }
-
-    /* Metric value (the number) */
-    div[data-testid="stMetricValue"] {
-        width: 100%;
-        display: flex;
-        justify-content: center;
-    }
-    div[data-testid="stMetricValue"] > div {
-        font-size: 2rem !important;
-        font-weight: 700 !important;
-        text-align: center !important;
-        justify-content: center !important;
-    }
-
-    /* Metric delta (signal badge) */
-    div[data-testid="stMetricDelta"] {
-        width: 100%;
-        display: flex;
-        justify-content: center;
-    }
-    div[data-testid="stMetricDelta"] > div {
-        font-size: 0.95rem !important;
-        text-align: center !important;
-        justify-content: center !important;
-        padding: 3px 10px;
-        background: rgba(255,255,255,0.05);
-        border-radius: 10px;
-    }
-</style>
-""", unsafe_allow_html=True)
-
-
-# =====================================================
-# HELPER FUNCTIONS
-# =====================================================
-
-
-def render_custom_metric(title, value, delta_text, delta_color="normal"):
-    if delta_color == "normal":
-        color = "#4CAF50"
-        bg = "rgba(76, 175, 80, 0.15)"
-        arrow = "↑"
-    elif delta_color == "inverse":
-        color = "#F44336"
-        bg = "rgba(244, 67, 54, 0.15)"
-        arrow = "↓"
-    else:
-        color = "#aaaaaa"
-        bg = "rgba(255, 255, 255, 0.05)"
-        arrow = "−"
+    # 1. 抓取基本面宽表
+    df_history = dm.get_financial_reports(stock_code)
+    if df_history is None or df_history.empty:
+        return None, None, None, None, None
         
-    return f'''
-    <div style="display: flex; flex-direction: column; align-items: center; justify-content: center; height: 180px; gap: 6px;">
-        <div style="font-size: 1.15rem; font-weight: 600; color: #ddd; text-align: center; width: 100%;">{title}</div>
-        <div style="font-size: 2.3rem; font-weight: 700; color: #fff; text-align: center; width: 100%; line-height: 1.2;">{value}</div>
-        <div style="display: flex; justify-content: center; width: 100%; margin-top: 8px;">
-            <div style="font-size: 1rem; font-weight: 500; color: {color}; background: {bg}; padding: 4px 12px; border-radius: 12px; display: inline-flex; align-items: center; gap: 4px;">
-                <span>{arrow}</span> <span>{delta_text}</span>
+    # 2. 行业基准统计（未来由市场网关替换）
+    # 完全剥离前端手写的篡改逻辑，交由底层统一透传管理
+    industry_stats = dm.get_industry_benchmark(stock_code, strictness_factor=strictness)
+    
+    # 3. 运行杜邦引擎
+    report = analyzer.run_dupont_analysis(df_history, industry_stats)
+
+    # 4. 运行 F-Score 防守引擎
+    fscore = analyzer.run_fscore_analysis(df_history)
+    
+    last_update = df_history['report_date'].iloc[0] if 'report_date' in df_history.columns else "N/A"
+    meta_info = {"last_update": last_update, "sample_size": len(df_history)}
+    
+    return df_history, report, industry_stats, meta_info, fscore
+
+# ==========================================
+# 2. 局部白盒渲染函数 (Render Dupont Breakdown)
+# ==========================================
+DUPONT_MSG_EN = {
+    "现金净流入大于核心净利，主业造血极强，无账面富贵风险。": "Cash net inflow exceeds core net profit. Strong business cash generation, low accounting risk.",
+    "现金流及格，但可能存在一定的应收款项滞库现象。": "Cash flow is acceptable, but there may be slightly delayed receivables.",
+    "高危警告：严重缺乏现金支撑，账面利润面临暴雷风险！": "High Risk: Severe lack of cash support. Significant risk of paper profit collapse!",
+    "税负压力低，可能正享受高新企业税收优惠。": "Low tax burden. May be enjoying high-tech enterprise tax benefits.",
+    "正常企业标准税负水平 (约15%-25%)。": "Normal corporate standard tax burden (around 15%-25%).",
+    "税负压力极大，大幅吞噬了业务利润。": "Extremely high tax burden, significantly eroding operating profits.",
+    "利息支出可忽略不计，财务结构极度稳健。": "Negligible interest expense, extremely robust financial structure.",
+    "背负一定的债务杠杆，利息支出处于可控范围。": "Carries some debt leverage, but interest expense is manageable.",
+    "被债务利息严重拖垮，大半利润都在“给银行打工”。": "Severely dragged down by debt interest; most profits go to banks.",
+    "盈利能力领先行业均值达1个标准差(前16%)，拥有极深护城河。": "Profitability leads industry mean by 1+ std dev. Deep moat.",
+    "盈利能力围绕行业中枢波动，符合均值回归预期。": "Profitability fluctuates around industry average. In line with expectations.",
+    "大幅落后行业平均盈利水平，产品可能陷入恶性价格战。": "Significantly lags behind industry average profitability. Possible price war.",
+    "运营极其高效，资产周转率超越行业一众对手。": "Highly efficient operations. Asset turnover outperforms industry peers.",
+    "运营效率中规中矩，符合行业常态。": "Average operational efficiency, in line with industry norms.",
+    "资产极其沉重且低效，面临产能过剩或库存积压。": "Assets are heavy and inefficient. Facing overcapacity or inventory backlog.",
+    "行业逆风区：杠杆疯狂高企，财务风险处于危险边缘。": "Industry Headwind: Leverage is dangerously high. Financial risk is critical.",
+    "合理利用杠杆撬动收益。": "Reasonable use of leverage to boost returns.",
+    "靠着极低甚至零杠杆傲视群雄，资产极其纯粹。": "Dominates peers with extremely low or zero leverage. Clean balance sheet."
+}
+
+def render_executive_summary(report, meta_info):
+    T = get_T()
+    lang = st.session_state.get('language', 'en')
+    st.markdown(f"## {T['fa_exec_title']}")
+    st.caption(f"{T['fa_data_as_of']}`{meta_info['last_update']}` | {T['fa_sample_size']}`{meta_info['sample_size']}`")
+    
+    col_metric, col_text = st.columns([1.5, 3.5])
+    diags = report.get('diagnostics', {})
+    
+    # 提炼所有的黄/红警告 (完全抛弃 Emoji)
+    warnings = []
+    for k, v in diags.items():
+        if v.get('alert') in ['🔴', '🟡']:
+            if lang == 'en':
+                severity = "[Critical Risk]" if v.get('alert') == '🔴' else "[Marginal Warning]"
+                raw_name = v.get('name', '')
+                disp_name = raw_name.split('(')[1].replace(')', '').strip() if '(' in raw_name else raw_name
+                disp_msg = DUPONT_MSG_EN.get(v.get('message', ''), v.get('message', ''))
+            else:
+                severity = "【严峻负向】" if v.get('alert') == '🔴' else "【边际警告】"
+                disp_name = v.get('name', '').split(' (')[0]
+                disp_msg = v.get('message', '')
+            warnings.append(f"> **{severity} {disp_name}**: {disp_msg}")
+            
+    with col_metric:
+        om_node = diags.get('operating_margin', {})
+        om_val = om_node.get('raw_value', 0) * 100
+        z_str = f"Z: {om_node.get('z_score', 0.0):+.2f}"
+        
+        om_title = "Core Operating Margin" if lang == 'en' else "核心营业利润率 (Operating Margin)"
+
+        st.markdown(f"""
+        <div style="background:#15171B; border:1px solid #2D3748; border-radius:6px; padding:20px; transition: border-color 0.2s ease; margin-top:16px; min-height:160px; display:flex; flex-direction:column; justify-content:center;">
+            <div style="color:#A0AEC0; font-size:13px; font-weight:600; text-transform:uppercase; margin-bottom:12px;">{om_title}</div>
+            <div style="display:flex; align-items:baseline; gap:12px;">
+                <div style="font-size:36px; font-weight:700; color:#E2E8F0;">{om_val:.1f}%</div>
+                <div style="font-size:11px; background:rgba(255,255,255,0.05); padding:3px 8px; border-radius:4px; color:#CBD5E0; font-family:monospace; border:1px solid rgba(255,255,255,0.1);">{z_str}</div>
             </div>
         </div>
-    </div>
-    '''
-
-def render_radar_chart(scores):
-    categories = [T['mfa_tab_growth'], T['mfa_tab_liquidity'], T['mfa_tab_external'], T['mfa_tab_valuation']]
-    values = [scores['growth'], scores['liquidity'], scores['external'], scores['valuation']]
-    fig = go.Figure()
-    fig.add_trace(go.Scatterpolar(
-        r=values, theta=categories, fill='toself',
-        name='Market Score',
-        line_color='#00CC96',
-        fillcolor='rgba(0,204,150,0.15)'
-    ))
-    fig.update_layout(
-        polar=dict(
-            radialaxis=dict(visible=True, range=[0, 100], tickfont=dict(color="#666", size=10)),
-            angularaxis=dict(tickfont=dict(color="#aaa", size=11)),
-        ),
-        showlegend=False,
-        margin=dict(l=65, r=65, t=35, b=35),
-        height=295,
-        paper_bgcolor='rgba(0,0,0,0)',
-        plot_bgcolor='rgba(0,0,0,0)',
-        font=dict(color="white")
-    )
-    return fig
-
-def get_score_color(score):
-    if score >= 70: return "#4CAF50"
-    if score >= 40: return "#FFC107"
-    return "#F44336"
-
-def get_verdict_class(score):
-    if score > 60: return "verdict-buy"
-    if score > 40: return "verdict-hold"
-    return "verdict-sell"
-
-def get_signal_class(score):
-    if score > 60: return "signal-bullish"
-    if score > 40: return "signal-neutral"
-    return "signal-bearish"
-
-
-# =====================================================
-# MAIN CONTENT — MENU PAGE
-# =====================================================
-if st.session_state['stock_analysis_page'] == 'menu':
-    
-    st.markdown(f"""<div class="hero-container"><div class="hero-title">{T['report_stock_title']}</div><div class="hero-subtitle">{T['card_stock_desc']}</div></div>""", unsafe_allow_html=True)
-
-    col_l, col_m, col_r = st.columns([1, 2, 1])
-    with col_m:
-        with st.container(border=True):
-            st.markdown(f"""<div style='text-align: center;'><h3 style='margin-bottom: 5px;'>{T['stock_market_fund']}</h3><p style='color: #888; font-size: 0.9rem; margin-top: 0;'>{T['stock_market_fund_desc']}</p></div>""", unsafe_allow_html=True)
-            if st.button(T['btn_go'], key="btn_market", use_container_width=True):
-                set_page('market')
-                st.rerun()
-
-        with st.container(border=True):
-            st.markdown(f"""<div style='text-align: center;'><h3 style='margin-bottom: 5px;'>{T['stock_ind_fund']}</h3><p style='color: #888; font-size: 0.9rem; margin-top: 0;'>{T['stock_ind_fund_desc']}</p></div>""", unsafe_allow_html=True)
-            if st.button(T['btn_go'], key="btn_ind_fund", use_container_width=True):
-                set_page('stock_fund')
-                st.rerun()
-
-        with st.container(border=True):
-            st.markdown(f"""<div style='text-align: center;'><h3 style='margin-bottom: 5px;'>{T['stock_sentiment']}</h3><p style='color: #888; font-size: 0.9rem; margin-top: 0;'>{T['stock_sentiment_desc']}</p></div>""", unsafe_allow_html=True)
-            if st.button(T['btn_go'], key="btn_sentiment", use_container_width=True):
-                set_page('sentiment')
-                st.rerun()
-
-
-# =====================================================
-# MARKET FUNDAMENTAL ANALYSIS — FULL REWRITE
-# =====================================================
-elif st.session_state['stock_analysis_page'] == 'market':
-    
-    # --- Header + Back ---
-    col_back, col_title, col_spacer = st.columns([0.08, 0.6, 0.32])
-    with col_back:
-        if st.button(f"← {T['btn_back']}"):
-            set_page('menu')
-            st.rerun()
-    with col_title:
-        st.markdown(f"## {T['stock_market_fund']}")
-    
-    st.divider()
-
-    # --- Run Analysis ---
-    with st.spinner(T['mfa_analyzing']):
-        lang = st.session_state.get('language', 'en')
-        analysis = MarketAnalyzer.analyze_macro_environment(force_refresh=True, lang=lang)
-        scores = analysis['scores']
-        details = analysis['details']
-        insights = analysis['insights']
-        reasoning = analysis.get('strategy_reasoning', {})
-        matrix_data = analysis.get('matrix_data', [])
-
-    # ========================================
-    # SECTION 1: EXECUTIVE SUMMARY (Top Bar)
-    # ========================================
-    st.markdown(f"### {T['mfa_exec_summary']}")
-
-    top_col1, top_col2, top_col3 = st.columns([1.2, 1.2, 2.6])
-
-    with top_col1:
-        with st.container(border=True, height=295):
-            verdict_cls = get_verdict_class(scores['composite'])
-            color = get_score_color(scores['composite'])
-            st.markdown(f"""
-            <div style="text-align: center; height: 100%; display: flex; flex-direction: column; justify-content: center;">
-                <div style="font-size: 0.85rem; color: #888; margin-bottom: 8px;">{T['mfa_system_score']}</div>
-                <div style="font-size: 3rem; font-weight: 700; color: {color}; line-height: 1;">
-                    {scores['composite']}
-                    <span style="font-size: 1rem; color: #555;"> / 100</span>
-                </div>
-                <div><div class="verdict-badge {verdict_cls}" style="margin-top: 12px;">{analysis['verdict']}</div></div>
-                <div style="margin-top: 14px; text-align: left; font-size: 0.88rem;">
-                    <div style="color: #888; margin-bottom: 4px;">{T['mfa_cycle_phase']}</div>
-                    <div style="color: #fff; font-weight: 500;">{analysis['cycle_phase']}</div>
-                    <div style="color: #888; margin-top: 8px; margin-bottom: 4px;">{T['mfa_strategy']}</div>
-                    <div style="color: #4CAF50; font-weight: 500;">{analysis['strategy_recommendation']}</div>
-                </div>
-                </div>
-                """, unsafe_allow_html=True)
-
-    with top_col2:
-        with st.container(border=True, height=295):
-            st.plotly_chart(render_radar_chart(scores), use_container_width=True)
-
-    with top_col3:
-        with st.container(border=True, height=295):
-            a_share_logic = reasoning.get('a_share_logic', 'N/A')
-            hk_share_logic = reasoning.get('hk_share_logic', 'N/A')
-            st.markdown(f"""
-            <div style="height: 100%; overflow-y: auto;">
-                <div style="font-size: 1.1rem; font-weight: 600; color: #4CAF50; margin-bottom: 14px;">
-                    {T['mfa_actionable']}
-                </div>
-                <div style="margin-bottom: 14px;">
-                    <div style="font-weight: 600; color: #ddd; margin-bottom: 4px;">{T['mfa_a_share']}</div>
-                    <div style="color: #bbb; font-size: 0.92rem; line-height: 1.6;">{a_share_logic}</div>
-                </div>
-                <div>
-                    <div style="font-weight: 600; color: #ddd; margin-bottom: 4px;">{T['mfa_hk_share']}</div>
-                    <div style="color: #bbb; font-size: 0.92rem; line-height: 1.6;">{hk_share_logic}</div>
-                </div>
-                </div>
-                """, unsafe_allow_html=True)
-
-    st.divider()
-
-    # ========================================
-    # SECTION 2: FUNDAMENTAL MATRIX TABLE
-    # ========================================
-    st.markdown(f"### {T['mfa_fund_matrix']}")
-
-    if matrix_data:
-        df_matrix = pd.DataFrame(matrix_data)
-        df_matrix.columns = ["Category", "Indicator", "Current", "MoM Δ", "Trend (6M)", "Percentile (5Y)", "Signal"]
-        
-        # CSS to hide the checkbox/selection column visually
-        st.markdown("""
-        <style>
-        /* Hide the row-selection checkbox column */
-        div[data-testid="stDataFrame"] div[data-testid="column-header-select"],
-        div[data-testid="stDataFrame"] div[role="gridcell"]:first-child input[type="checkbox"],
-        div[data-testid="stDataFrame"] th:first-child,
-        div[data-testid="stDataFrame"] [data-testid="StyledLinkIconContainer"] {
-            display: none !important;
-        }
-        </style>
         """, unsafe_allow_html=True)
-
-        event = st.dataframe(
-            df_matrix,
-            column_config={
-                "Category": st.column_config.TextColumn(T['mfa_col_dimension'], width="small"),
-                "Indicator": st.column_config.TextColumn(T['mfa_col_indicator'], width="medium"),
-                "Current": st.column_config.TextColumn(T['mfa_col_latest']),
-                "MoM Δ": st.column_config.NumberColumn(
-                    T['mfa_col_mom'], 
-                    help=T['mfa_mom_help'],
-                    format="%+.2f"
-                ),
-                "Trend (6M)": st.column_config.LineChartColumn(
-                    T['mfa_col_sparkline'], width="medium"
-                ),
-                "Percentile (5Y)": st.column_config.ProgressColumn(
-                    T['mfa_col_pctl'],
-                    help=T['mfa_pctl_help'],
-                    format="%d%%",
-                    min_value=0,
-                    max_value=100,
-                ),
-                "Signal": st.column_config.TextColumn(T['mfa_col_signal']),
-            },
-            hide_index=True,
-            use_container_width=True,
-            on_select="rerun",
-            selection_mode="single-row",
-        )
         
-        # --- Indicator Tooltip on Row Click ---
-        lang = st.session_state.get('language', 'en')
-        lbl_meaning = "含义" if lang == 'zh' else "Definition"
-        lbl_perspective = "分析视角" if lang == 'zh' else "Perspective"
-        lbl_signal = "判别标准" if lang == 'zh' else "Signal Guide"
-
-        if lang == 'zh':
-            matrix_tooltips = {
-                "PPI 同比":       {"tag": "工业通胀水平",   "meaning": "工业生产者出厂价格指数同比。",                                    "perspective": "直接决定工业企业的利润率空间。",                                                   "signal": "正值 → 需求旺盛、企业有定价权；负值加深 → 通缩、降价去库存压力。"},
-                "制造业 PMI":     {"tag": "制造业景气度",   "meaning": "采购经理指数。",                                                 "perspective": "经济活动的领先指标，反映企业生产扩张意愿。",                                           "signal": ">50 扩张区间；<50 收缩区间（荣枯线）。"},
-                "M1-M2 剪刀差":   {"tag": "活钱派生能力",   "meaning": "M1增速减去M2增速的剪刀差。",                                       "perspective": "衡量资金是活跃参与交易 (M1)，还是趴在银行吃利息 (M2)。",                                "signal": "差值转正/收窄 → 活钱入市利多；持续扩大 → 流动性陷阱。"},
-                "DR007":          {"tag": "银行间流动性",   "meaning": "银行间存款类金融机构7天期质押式回购利率。",                             "perspective": "央行货币政策的基准锚，反映金融机构资金宽裕程度。",                                      "signal": "< 政策利率 (~1.8%) → 市场不缺钱；飙升 → 资金面紧张。"},
-                "ERP 风险溢价":   {"tag": "股市性价比",     "meaning": "股权风险溢价 (1/PE − 10年国债收益率)。",                              "perspective": "衡量买股票比买无风险国债能多赚多少补偿收益。",                                         "signal": ">3% → 股市极具投资性价比；<1.5% → 估值透支、风险极高。"},
-                "AH 股溢价指数":  {"tag": "AH股溢价",       "meaning": "恒生沪深港通AH股溢价指数。",                                       "perspective": "衡量同时在 A/港股上市的公司，A股比港股贵多少。",                                       "signal": ">140 → 港股极度便宜（洼地价值）；≈120 → 均衡回归。"},
-                "USD/CNH 汇率":   {"tag": "汇率压力",       "meaning": "美元兑离岸人民币汇率。",                                           "perspective": "直接影响外资对中国资产的购买力预期和北向资金流向。",                                    "signal": ">7.2 → 贬值/资本外流压力；<7.1 → 外资预期改善。"},
-            }
+    with col_text:
+        if not warnings:
+            st.markdown(f"<span style='color:#48BB78; font-weight:600; font-size:15px;'>[PASS] No critical risks detected. Five-step fundamentals operating efficiently.</span>"
+                        if st.session_state['language'] == 'en' else
+                        "<span style='color:#48BB78; font-weight:600; font-size:15px;'>[评估通过] 暂无严峻风险，五步法各项核心脉络运转高效，基本面极其强健。</span>",
+                        unsafe_allow_html=True)
         else:
-            matrix_tooltips = {
-                "PPI (YoY)":      {"tag": "Industrial Inflation",   "meaning": "Producer Price Index, Year-over-Year.",                                      "perspective": "Directly determines profit margin space for industrial enterprises.",                  "signal": "Positive → strong demand & pricing power; Negative → deflationary pressure."},
-                "PMI (Manuf)":    {"tag": "Manufacturing Sentiment", "meaning": "Purchasing Managers' Index.",                                                 "perspective": "Leading indicator for economic activity and corporate expansion willingness.",          "signal": ">50 expansionary; <50 contractionary."},
-                "M1-M2 Spread":   {"tag": "Money Velocity",          "meaning": "M1 growth minus M2 growth.",                                                  "perspective": "Measures if money is actively chasing assets (M1) or sitting idle in banks (M2).",      "signal": "Positive / Narrowing → equity-bullish; Widening → liquidity trap."},
-                "DR007":          {"tag": "Interbank Liquidity",     "meaning": "7-day repo rate for depository institutions.",                                 "perspective": "Anchor of PBOC monetary policy; reflects systemic liquidity.",                         "signal": "Below policy rate (~1.8%) → easy money; Spikes → liquidity squeeze."},
-                "ERP":            {"tag": "Equity Risk Premium",     "meaning": "1/PE minus 10Y Treasury Yield.",                                              "perspective": "Compensation for holding risky equities over risk-free bonds.",                        "signal": ">3% → stocks deeply undervalued; <1.5% → overvalued / risky."},
-                "AH Premium":    {"tag": "A-H Valuation Gap",       "meaning": "Hang Seng Stock Connect China AH Premium Index.",                              "perspective": "Measures how much more expensive A-shares are vs dual-listed H-shares.",               "signal": ">140 → HK shares extremely cheap; ≈120 → fair equilibrium."},
-                "USD/CNH":        {"tag": "FX Pressure",             "meaning": "US Dollar to Offshore RMB exchange rate.",                                    "perspective": "Directly impacts foreign purchasing power and Northbound capital flows.",              "signal": ">7.2 → depreciation / outflow pressure; <7.1 → improving expectations."},
-            }
-
-        # Show tooltip card when a row is clicked
-        if event and event.selection and event.selection.rows:
-            selected_row_idx = event.selection.rows[0]
-            clicked_indicator = df_matrix.iloc[selected_row_idx]["Indicator"]
-            if clicked_indicator in matrix_tooltips:
-                tip = matrix_tooltips[clicked_indicator]
-                st.markdown(f"""
-                <div style="
-                    margin-top: 12px;
-                    border: 1px solid rgba(255,255,255,0.08);
-                    border-radius: 10px;
-                    background: linear-gradient(145deg, rgba(30,35,48,0.95), rgba(18,22,30,0.98));
-                    overflow: hidden;
-                ">
-                    <!-- Header -->
-                    <div style="
-                        padding: 10px 18px;
-                        background: rgba(76,175,80,0.12);
-                        border-bottom: 1px solid rgba(76,175,80,0.25);
-                        display: flex; align-items: center; gap: 10px;
-                    ">
-                        <span style="font-size: 1.05rem; font-weight: 700; color: #fff;">{clicked_indicator}</span>
-                        <span style="
-                            font-size: 0.72rem; font-weight: 600; color: #4CAF50;
-                            background: rgba(76,175,80,0.15); padding: 2px 10px; border-radius: 10px;
-                        ">{tip['tag']}</span>
-                    </div>
-                    <!-- Body: 3-column -->
-                    <div style="display: grid; grid-template-columns: 1fr 1.2fr 1.2fr; gap: 0; padding: 0;">
-                        <div style="padding: 12px 16px; border-right: 1px solid rgba(255,255,255,0.06);">
-                            <div style="font-size: 0.68rem; font-weight: 600; color: #4CAF50; text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 6px;">{lbl_meaning}</div>
-                            <div style="font-size: 0.82rem; color: #ccc; line-height: 1.55;">{tip['meaning']}</div>
-                        </div>
-                        <div style="padding: 12px 16px; border-right: 1px solid rgba(255,255,255,0.06);">
-                            <div style="font-size: 0.68rem; font-weight: 600; color: #2196F3; text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 6px;">{lbl_perspective}</div>
-                            <div style="font-size: 0.82rem; color: #ccc; line-height: 1.55;">{tip['perspective']}</div>
-                        </div>
-                        <div style="padding: 12px 16px;">
-                            <div style="font-size: 0.68rem; font-weight: 600; color: #FF9800; text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 6px;">{lbl_signal}</div>
-                            <div style="font-size: 0.82rem; color: #ccc; line-height: 1.55;">{tip['signal']}</div>
-                        </div>
-                    </div>
-                </div>
-                """, unsafe_allow_html=True)
-        
-        # --- Interactive Chart Section ---
-        st.markdown("<br>", unsafe_allow_html=True)
-        with st.expander(T['mfa_expander'], expanded=False):
-            selected_indicator = st.selectbox(
-                T['mfa_select_indicator'],
-                df_matrix["Indicator"].tolist()
-            )
-            
-            if selected_indicator:
-                # Find the trend data for the selected indicator
-                row = df_matrix[df_matrix["Indicator"] == selected_indicator].iloc[0]
-                trend_data = row["Trend (6M)"]
-                
-                if trend_data:
-                    # Create a simulated date range for the 6M trend (exactly 120 trading days)
-                    dates = pd.bdate_range(end=pd.Timestamp.today(), periods=len(trend_data))
-                    
-                    fig = go.Figure()
-                    fig.add_trace(go.Scatter(
-                        x=dates, 
-                        y=trend_data,
-                        mode='lines+markers',
-                        name=selected_indicator,
-                        line=dict(color='#00CC96', width=2),
-                        marker=dict(size=4, color='#00CC96')
-                    ))
-                    
-                    fig.update_layout(
-                        title=f"{selected_indicator} - {T['mfa_trend_suffix']}",
-                        xaxis_title="Date",
-                        yaxis_title="Value",
-                        height=350,
-                        margin=dict(l=40, r=40, t=50, b=40),
-                        paper_bgcolor='rgba(0,0,0,0)',
-                        plot_bgcolor='rgba(0,0,0,0)',
-                        font=dict(color="white"),
-                        xaxis=dict(
-                            gridcolor='rgba(255,255,255,0.1)',
-                            rangebreaks=[
-                                dict(bounds=["sat", "mon"]) # Hide weekends
-                            ]
-                        ),
-                        yaxis=dict(gridcolor='rgba(255,255,255,0.1)'),
-                        hovermode="x unified"
-                    )
-                    
-                    st.plotly_chart(fig, use_container_width=True)
-
-                    if selected_indicator in matrix_tooltips:
-                        tip = matrix_tooltips[selected_indicator]
-                        st.markdown(f"""
-                        <div style="margin-top:8px; border:1px solid rgba(255,255,255,0.08); border-radius:10px; background:linear-gradient(145deg,rgba(30,35,48,0.95),rgba(18,22,30,0.98)); overflow:hidden;">
-                            <div style="padding:10px 18px; background:rgba(76,175,80,0.12); border-bottom:1px solid rgba(76,175,80,0.25); display:flex; align-items:center; gap:10px;">
-                                <span style="font-size:1.05rem; font-weight:700; color:#fff;">{selected_indicator}</span>
-                                <span style="font-size:0.72rem; font-weight:600; color:#4CAF50; background:rgba(76,175,80,0.15); padding:2px 10px; border-radius:10px;">{tip['tag']}</span>
-                            </div>
-                            <div style="display:grid; grid-template-columns:1fr 1.2fr 1.2fr; gap:0; padding:0;">
-                                <div style="padding:12px 16px; border-right:1px solid rgba(255,255,255,0.06);">
-                                    <div style="font-size:0.68rem; font-weight:600; color:#4CAF50; text-transform:uppercase; letter-spacing:0.5px; margin-bottom:6px;">{lbl_meaning}</div>
-                                    <div style="font-size:0.82rem; color:#ccc; line-height:1.55;">{tip['meaning']}</div>
-                                </div>
-                                <div style="padding:12px 16px; border-right:1px solid rgba(255,255,255,0.06);">
-                                    <div style="font-size:0.68rem; font-weight:600; color:#2196F3; text-transform:uppercase; letter-spacing:0.5px; margin-bottom:6px;">{lbl_perspective}</div>
-                                    <div style="font-size:0.82rem; color:#ccc; line-height:1.55;">{tip['perspective']}</div>
-                                </div>
-                                <div style="padding:12px 16px;">
-                                    <div style="font-size:0.68rem; font-weight:600; color:#FF9800; text-transform:uppercase; letter-spacing:0.5px; margin-bottom:6px;">{lbl_signal}</div>
-                                    <div style="font-size:0.82rem; color:#ccc; line-height:1.55;">{tip['signal']}</div>
-                                </div>
-                            </div>
-                        </div>
-                        """, unsafe_allow_html=True)
-
-                else:
-                    st.warning(T['mfa_no_trend'])
-
-    st.divider()
-
-    # ========================================
-    # SECTION 3: DEEP DIVE TABS (4 Factors)
-    # ========================================
-    st.markdown(f"### {T['mfa_deep_dive']}")
-
-    tab1, tab2, tab3, tab4 = st.tabs([
-        f"{T['mfa_tab_growth']} ({scores['growth']})",
-        f"{T['mfa_tab_liquidity']} ({scores['liquidity']})",
-        f"{T['mfa_tab_valuation']} ({scores['valuation']})",
-        f"{T['mfa_tab_external']} ({scores['external']})",
-    ])
-
-    # --- Tab 1: Growth ---
-    with tab1:
-        col_chart, col_text = st.columns([5, 5])
-        with col_chart:
-            c1, c2, c3 = st.columns(3)
-            with c1:
-                with st.container(border=True, height=240):
-                    st.markdown(render_custom_metric("GDP Growth", f"{details['cn_gdp']}%", T['hint_target5'], "normal"), unsafe_allow_html=True)
-            with c2:
-                with st.container(border=True, height=240):
-                    st.markdown(render_custom_metric("PMI (Manuf)", f"{details['cn_pmi']:.1f}", T['hint_expansion'] if details['cn_pmi']>50 else T['hint_contraction'], "normal" if details['cn_pmi']>50 else "inverse"), unsafe_allow_html=True)
-            with c3:
-                with st.container(border=True, height=240):
-                    st.markdown(render_custom_metric("PPI (YoY)", f"{details['cn_ppi']}%", T['hint_recovery'] if details['cn_ppi']>-3 else T['hint_deflation'], "normal" if details['cn_ppi']>-3 else "inverse"), unsafe_allow_html=True)
-        with col_text:
-            signal_cls = get_signal_class(scores['growth'])
-            with st.container(border=True, height=240):
-                st.markdown(f"""
-                <div style="height: 100%; overflow-y: auto; display: flex; flex-direction: column; justify-content: center;">
-                <div class="logic-title" style="text-align: center;">{T['mfa_analysis_logic']}</div>
-                <div class="logic-text">
-                    <div class="logic-quote">{insights['growth']}</div>
-                    <b>{T['mfa_output_signal']}</b>
-                    <span class="signal-tag {signal_cls}">
-                        {T['mfa_sig_strong'] if scores['growth']>60 else T['mfa_sig_stable'] if scores['growth']>40 else T['mfa_sig_weak']} ({scores['growth']}/100)
-                    </span>
-                </div>
-                </div>
-                """, unsafe_allow_html=True)
-
-    # --- Tab 2: Liquidity ---
-    with tab2:
-        col_chart, col_text = st.columns([5, 5])
-        with col_chart:
-            c1, c2, c3 = st.columns(3)
-            with c1:
-                with st.container(border=True, height=240):
-                    st.markdown(render_custom_metric("M1-M2 Spread", f"{details['m1_m2_spread']}%", T['hint_bull_signal'] if details['m1_m2_spread']>0 else T['hint_narrowing'] if details['m1_m2_spread']>-5 else T['hint_wide_gap'], "normal" if details['m1_m2_spread']>-3 else "inverse"), unsafe_allow_html=True)
-            with c2:
-                with st.container(border=True, height=240):
-                    st.markdown(render_custom_metric("DR007", f"{details['dr007']}%", T['hint_policy18'], "normal" if details['dr007']<2.0 else "inverse"), unsafe_allow_html=True)
-            with c3:
-                with st.container(border=True, height=240):
-                    st.markdown(render_custom_metric("M2-GDP Gap", f"{details['m2_gdp_gap']}%", T['hint_loose'] if details['m2_gdp_gap']>0 else T['hint_tight'], "normal" if details['m2_gdp_gap']>0 else "off"), unsafe_allow_html=True)
-        with col_text:
-            signal_cls = get_signal_class(scores['liquidity'])
-            with st.container(border=True, height=240):
-                st.markdown(f"""
-                <div style="height: 100%; overflow-y: auto; display: flex; flex-direction: column; justify-content: center;">
-                <div class="logic-title" style="text-align: center;">{T['mfa_analysis_logic']}</div>
-                <div class="logic-text">
-                    <div class="logic-quote">{insights['liquidity']}</div>
-                    <b>{T['mfa_output_signal']}</b>
-                    <span class="signal-tag {signal_cls}">
-                        {T['mfa_sig_loose'] if scores['liquidity']>60 else T['mfa_sig_neutral'] if scores['liquidity']>40 else T['mfa_sig_tight']} ({scores['liquidity']}/100)
-                    </span>
-                </div>
-                </div>
-                """, unsafe_allow_html=True)
-
-    # --- Tab 3: Valuation ---
-    with tab3:
-        col_chart, col_text = st.columns([5, 5])
-        with col_chart:
-            c1, c2, c3 = st.columns(3)
-            with c1:
-                with st.container(border=True, height=240):
-                    st.markdown(render_custom_metric("ERP", f"{details['erp']:.1f}%", T['hint_high_value'] if details['erp']>3.5 else T['hint_fair_value'] if details['erp']>2.0 else T['hint_low_value'], "normal" if details['erp']>2.5 else "inverse"), unsafe_allow_html=True)
-            with c2:
-                with st.container(border=True, height=240):
-                    st.markdown(render_custom_metric("All-A PE Pctl", f"{details['all_a_pe_pctl']*100:.0f}%", f"PE: {details['all_a_pe']:.1f}x", "normal" if details['all_a_pe_pctl']<0.5 else "inverse"), unsafe_allow_html=True)
-            with c3:
-                with st.container(border=True, height=240):
-                    st.markdown(render_custom_metric("AH Premium", f"{details['ah_premium']:.0f}", T['hint_hk_cheap'] if details['ah_premium']>140 else T['hint_neutral'], "normal" if details['ah_premium']>130 else "off"), unsafe_allow_html=True)
-        with col_text:
-            signal_cls = get_signal_class(scores['valuation'])
-            with st.container(border=True, height=240):
-                st.markdown(f"""
-                <div style="height: 100%; overflow-y: auto; display: flex; flex-direction: column; justify-content: center;">
-                <div class="logic-title" style="text-align: center;">{T['mfa_analysis_logic']}</div>
-                <div class="logic-text">
-                    <div class="logic-quote">{insights['valuation']}</div>
-                    <b>{T['mfa_output_signal']}</b>
-                    <span class="signal-tag {signal_cls}">
-                        {T['mfa_sig_undervalued'] if scores['valuation']>60 else T['mfa_sig_fair'] if scores['valuation']>40 else T['mfa_sig_overvalued']} ({scores['valuation']}/100)
-                    </span>
-                </div>
-                </div>
-                """, unsafe_allow_html=True)
-
-    # --- Tab 4: External ---
-    with tab4:
-        col_chart, col_text = st.columns([5, 5])
-        with col_chart:
-            c1, c2, c3 = st.columns(3)
-            with c1:
-                with st.container(border=True, height=240):
-                    st.markdown(render_custom_metric("US 10Y Yield", f"{details['us_10y_yield']}%", T['hint_risk_free'], "inverse"), unsafe_allow_html=True)
-            with c2:
-                with st.container(border=True, height=240):
-                    st.markdown(render_custom_metric("USD/CNH", f"{details['usd_cnh']:.2f}", T['hint_depreciation'] if details['usd_cnh']>7.2 else T['hint_oscillation'], "inverse" if details['usd_cnh']>7.15 else "off"), unsafe_allow_html=True)
-            with c3:
-                with st.container(border=True, height=240):
-                    st.markdown(render_custom_metric("VIX", f"{details['vix_index']:.1f}", T['hint_fear_gauge'], "inverse"), unsafe_allow_html=True)
-        with col_text:
-            signal_cls = get_signal_class(scores['external'])
-            with st.container(border=True, height=240):
-                st.markdown(f"""
-                <div style="height: 100%; overflow-y: auto; display: flex; flex-direction: column; justify-content: center;">
-                <div class="logic-title" style="text-align: center;">{T['mfa_analysis_logic']}</div>
-                <div class="logic-text">
-                    <div class="logic-quote">{insights['external']}</div>
-                    <b>{T['mfa_output_signal']}</b>
-                    <span class="signal-tag {signal_cls}">
-                        {T['mfa_sig_tailwind'] if scores['external']>60 else T['mfa_sig_neutral'] if scores['external']>40 else T['mfa_sig_headwind']} ({scores['external']}/100)
-                    </span>
-                </div>
-                </div>
-                """, unsafe_allow_html=True)
+            st.markdown("\n\n".join(warnings))
 
 
-# =====================================================
-# PLACEHOLDER PAGES
-# =====================================================
-elif st.session_state['stock_analysis_page'] == 'stock_fund':
-    if st.button(f"← {T['btn_back']}"):
-        set_page('menu')
-        st.rerun()
-    st.divider()
-    st.markdown(f"## {T['stock_ind_fund']}")
-    st.info(T['under_construction'])
+def render_whitebox_evidence(report, industry_stats, df_history):
+    T = get_T()
+    st.markdown("<div style='margin-top:2rem;'></div>", unsafe_allow_html=True)
+    st.markdown(f"## {T['fa_evidence_title']}")
+    
+    # 明确标注伪造数据
+    mock_note = "(*Note: Industry benchmarks are demo fixed thresholds)" if st.session_state.get('language', 'en') == 'en' else "(*注：当前行业基准为 Demo 固定阈值)"
+    st.markdown(f"<div style='font-size: 0.8rem; color: #718096; margin-top: -10px; margin-bottom: 20px;'>{mock_note}</div>", unsafe_allow_html=True)
 
-elif st.session_state['stock_analysis_page'] == 'sentiment':
-    if st.button(f"← {T['btn_back']}"):
-        set_page('menu')
-        st.rerun()
-    st.divider()
-    st.markdown(f"## {T['stock_sentiment']}")
-    st.info(T['under_construction'])
+    diags = report.get('diagnostics', {})
+    alert_map = {'🟢': 'excellent', '🟡': 'warning', '🔴': 'danger'}
+    inverse_metrics = ['equity_multiplier', 'tax_burden', 'interest_burden']
+
+    html_rows = []
+    for key, node in diags.items():
+        base_status = alert_map.get(node.get('alert', ''), 'warning')
+        if key in inverse_metrics:
+            status_cls = {'excellent': 'danger', 'danger': 'excellent'}.get(base_status, 'warning')
+        else:
+            status_cls = base_status
+
+        z_raw = node.get('z_score')
+        z_str = f"Z: {z_raw:+.2f}" if z_raw is not None else "ABS_VAL"
+        raw_val = node.get('raw_value', 0)
+        formatted_val = f"{raw_val:.2f}"
+
+        if z_raw is not None:
+            p50 = industry_stats.get(f"{key}_p50", "--")
+            p75 = industry_stats.get(f"{key}_p75", "--")
+            meta_str = T['fa_industry_dist'].format(val=formatted_val, p50=p50, p75=p75)
+        else:
+            meta_str = T['fa_abs_ruler']
+
+        raw_msg = node.get('message', '')
+        raw_name = node.get('name', '')
+        lang = st.session_state.get('language', 'en')
+
+        if lang == 'en':
+            msg = DUPONT_MSG_EN.get(raw_msg, raw_msg)
+            clean_name = raw_name.split('(')[1].replace(')', '').strip() if '(' in raw_name else raw_name
+        else:
+            msg = raw_msg
+            clean_name = raw_name.split(' (')[0]
+
+        # 关键修复: 所有 HTML 全部压缩为单行，彻底阻断 Markdown 解析器插入 <p> 标签
+        row = (f'<div class="evidence-row status-{status_cls}">'
+               f'<div class="evidence-left">'
+               f'<div class="metric-name">{clean_name}</div>'
+               f'<div class="metric-value-container">'
+               f'<div class="metric-val val-{status_cls}">{formatted_val}</div>'
+               f'<div class="z-tag">{z_str}</div>'
+               f'</div></div>'
+               f'<div class="evidence-right">'
+               f'<div class="insight-msg">{msg}</div>'
+               f'<div class="insight-meta">{meta_str}</div>'
+               f'<div class="insight-formula">EXPR: &lt;{key}&gt;</div>'
+               f'</div></div>')
+        html_rows.append(row)
+
+    # 一次性渲染，无任何空行，Markdown 解析器无处插脚
+    st.markdown("".join(html_rows), unsafe_allow_html=True)
+
+# ==========================================
+# 3. F-Score 防守专属渲染函数
+# ==========================================
+SIGNAL_META_KEYS = {
+    "strong_buy":       ("fa_signal_strong", "#48BB78", "#0d2b1a"),
+    "neutral":          ("fa_signal_neutral", "#ECC94B", "#2b2400"),
+    "risk":             ("fa_signal_risk",    "#F56565", "#2b0d0d"),
+    "data_unavailable": ("fa_signal_nodata",  "#718096", "#1a1a1a"),
+}
+
+CATEGORY_KEYS = {
+    "Profitability":              "fa_cat_profitability",
+    "Leverage_Liquidity_Source":  "fa_cat_leverage",
+    "Operating_Efficiency":       "fa_cat_efficiency",
+}
+
+def render_fscore_tab(fscore: dict):
+    T = get_T()
+    if not fscore or fscore.get('signal') == 'data_unavailable':
+        st.warning("F-Score " + ("data insufficient, need at least 2 reporting periods." if st.session_state['language'] == 'en' else "数据不足，需至少两个报告期的历史财报。"))
+        return
+
+    total    = fscore['total_score']
+    signal   = fscore.get('signal', 'neutral')
+    details  = fscore.get('details', {})
+    has_prev = fscore.get('has_prev_period', False)
+
+    t_key, color, bg = SIGNAL_META_KEYS.get(signal, SIGNAL_META_KEYS['neutral'])
+    label = T[t_key]
+
+    warn_html = (f'<div style="color:#718096;font-size:12px;margin-top:6px;">{T["fa_fscore_warn_prev"]}</div>'
+                 if not has_prev else '')
+    header = (f'<div style="background:{bg};border:2px solid {color};border-radius:8px;padding:24px 32px;margin-bottom:24px;display:flex;align-items:center;gap:32px;">'
+              f'<div style="font-size:64px;font-weight:900;color:{color};">{total}<span style="font-size:28px;color:#718096;"> / 9</span></div>'
+              f'<div><div style="color:{color};font-size:18px;font-weight:700;margin-bottom:4px;">Piotroski F-Score</div>'
+              f'<div style="color:#A0AEC0;font-size:14px;">{label}</div>{warn_html}</div></div>')
+    st.markdown(header, unsafe_allow_html=True)
+
+    # F-Score CSS 已在 inject_bloomberg_css() 全局注入，此处不再重复
+
+    # ── 构建九宫格 HTML (全部单行压缩，无 Emoji，用色彩标签代替) ──
+    # CSS for PASS/FAIL badges already in global inject_bloomberg_css
+    cards_html = '<div class="fscore-grid">'
+    for rule_id, item in details.items():
+        passed  = item['passed']
+        badge   = ('<span style="display:inline-block;padding:2px 10px;border-radius:3px;font-size:11px;font-weight:700;background:#0d2b1a;color:#48BB78;border:1px solid #48BB78;">PASS</span>'
+                   if passed else
+                   '<span style="display:inline-block;padding:2px 10px;border-radius:3px;font-size:11px;font-weight:700;background:#2b0d0d;color:#F56565;border:1px solid #F56565;">FAIL</span>')
+        cls     = 'fscore-card pass' if passed else 'fscore-card fail'
+        cat_key = CATEGORY_KEYS.get(item.get('category', ''), 'fa_cat_profitability')
+        cat_label = T.get(cat_key, item.get('category', ''))
+        f_num   = rule_id.split('_')[0]  # e.g. F1
+        lang = st.session_state.get('language', 'en')
+        raw_desc = item.get("description", "")
+        if lang == 'en' and '(' in raw_desc:
+            disp_desc = raw_desc.split('(')[1].replace(')', '').strip()
+        else:
+            disp_desc = raw_desc.split(' (')[0] if '(' in raw_desc else raw_desc
+
+        cards_html += (f'<div class="{cls}">'
+                       f'<div class="fscore-status" style="margin-bottom:10px;">{badge}</div>'
+                       f'<div class="fscore-name">{f_num} · {item["name"]}</div>'
+                       f'<div class="fscore-cat">{cat_label}</div>'
+                       f'<div class="fscore-desc">{disp_desc}</div>'
+                       f'</div>')
+    cards_html += '</div>'
+    st.markdown(cards_html, unsafe_allow_html=True)
+
+def main():
+    inject_bloomberg_css()
+    render_top_nav()
+
+    T = get_T()
+
+    # --- 接收全局状态路由 ---
+    # 如果是从首页跳转来的，就用首页传过来的代码；如果是直接强行进入这个页面的，默认给个 600519 兜底
+    current_code = st.session_state.get('global_stock_code', '600519')
+
+    st.sidebar.title(T['fa_sidebar_title'])
+    st.sidebar.markdown("---")
+    strictness = st.sidebar.select_slider(
+        T['fa_strictness_label'],
+        options=[0.5, 1.0, 1.5, 2.0],
+        value=1.0,
+        help=T['fa_strictness_help'],
+        key="fa_strictness"
+    )
+    
+    # --- 侧边栏输入状态双向绑定 ---
+    def on_fa_stock_change():
+        new_code = st.session_state['fa_target_stock_input'].strip()
+        if new_code:
+            st.session_state['global_stock_code'] = new_code
+
+    if st.session_state.get('fa_target_stock_input') != current_code:
+        st.session_state['fa_target_stock_input'] = current_code
+
+    st.sidebar.text_input(
+        T['fa_stock_input'], 
+        help=T['fa_stock_help'],
+        key="fa_target_stock_input",
+        on_change=on_fa_stock_change
+    )
+
+    st.title(T['fa_main_title'])
+
+    # 加载管道 (含杜邦 + F-Score 双引擎)
+    df_hist, report, industry, meta, fscore = fetch_and_analyze(stock_code.strip(), strictness)
+
+    if df_hist is None or report is None:
+        fallback_msg = T.get('fa_error_no_data', f"⚠️ data is insufficient for {stock_code}. Please use the side panel to search for another ticker.").format(stock_code)
+        st.warning(fallback_msg)
+        # 用 return 代替 st.stop()，优雅降级，保留上方已经渲染的 sidebar 和重置操作
+        return
+
+    # ── 开发者探针 (永久保留，默认折叠) ──
+    with st.sidebar.expander(T['fa_debug_expander'], expanded=False):
+        st.caption(T['fa_debug_caption'])
+        key_cols = ['report_date', 'operating_revenue', 'net_profit', 'core_net_profit',
+                    'pre_tax_profit', 'interest_expense', 'total_assets', 'total_equity',
+                    'operating_cash_flow']
+        probe_cols = [c for c in key_cols if c in df_hist.columns]
+        st.dataframe(df_hist[probe_cols].head(3), use_container_width=True)
+        st.caption(f"{len(df_hist)} periods | {len(df_hist.columns)} cols")
+        missing = [c for c in key_cols if c not in df_hist.columns]
+        if missing:
+            st.warning(T['fa_debug_missing'] + str(missing))
+        else:
+            st.success(T['fa_debug_ok'])
+
+    # 共享头部：Executive Summary
+    render_executive_summary(report, meta)
+
+    st.markdown("<div style='margin-top:1.5rem;'></div>", unsafe_allow_html=True)
+
+    # 双引擎 Tab 切换
+    tab_offense, tab_defense = st.tabs([T['fa_tab_offense'], T['fa_tab_defense']])
+
+    with tab_offense:
+        st.markdown("<div style='margin-top:1rem;'></div>", unsafe_allow_html=True)
+        render_whitebox_evidence(report, industry, df_hist)
+
+    with tab_defense:
+        st.markdown("<div style='margin-top:1rem;'></div>", unsafe_allow_html=True)
+        render_fscore_tab(fscore)
+
+if __name__ == "__main__":
+    main()

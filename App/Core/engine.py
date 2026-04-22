@@ -104,7 +104,7 @@ class QuantEngine:
              return {"trend": "NEUTRAL", "reason": "Insufficient Data"}
 
         logic = {'open': 'first', 'high': 'max', 'low': 'min', 'close': 'last', 'volume': 'sum'}
-        df_w = df.resample('W', on='date').agg(logic).dropna()
+        df_w = df.resample('W-FRI', on='date').agg(logic).dropna()
         
         if len(df_w) < 20:
              return {"trend": "NEUTRAL", "reason": "Insufficient Weekly Data"}
@@ -162,11 +162,32 @@ class QuantEngine:
         # 结构位作为一个辅助参考，如果结构位在 ATR 范围内，优先用结构位 (更精确)
         # 但为了简化逻辑且保证风控一致性，这里主要以 ATR 为主，结构位做修正
         
-        # 1. 基础 ATR 止损
-        stop_loss = entry_price - (stop_mult * atr)
+        # 融合结构位 (Support/Resistance)
+        # 如果结构支撑位不远，我们就把紧缩的止损放在结构下缘；如果过远则遵守 ATR 风控硬性纪律。
+        atr_stop_loss = entry_price - (stop_mult * atr)
+        atr_target = entry_price + (target_mult * atr)
         
-        # 2. 基础 ATR 止盈
-        target = entry_price + (target_mult * atr)
+        if structure and "support" in structure and "resistance" in structure:
+            support = structure["support"]
+            resistance = structure["resistance"]
+            
+            # 使用结构作为优化调整：
+            if support < entry_price:
+                # 给阻力留些弹性空间避免扫损，并在结构容忍与风险硬切中取最大值（最严）
+                struct_stop = support - (0.1 * atr)
+                stop_loss = max(atr_stop_loss, struct_stop)
+            else:
+                stop_loss = atr_stop_loss
+                
+            if resistance > entry_price:
+                struct_target = resistance
+                # 目标取保守，如果连结构前高都够不到ATR的梦幻目标，就强制视阻力为顶
+                target = min(atr_target, struct_target)
+            else:
+                target = atr_target
+        else:
+            stop_loss = atr_stop_loss
+            target = atr_target
         
         # 计算单笔风险金额
         risk_amount = capital * risk_pct
@@ -208,6 +229,10 @@ class QuantEngine:
         if user_config is None:
             user_config = {}
 
+        # 核心默认主指标强制混入
+        base_indicators = ['MA', 'STRUCTURE']
+        effective_indicators = [ind.upper() for ind in selected_indicators] + base_indicators
+
         # 1. 计算所有指标 (基础数据)
         df_full = self.compute_indicators(df)
         if df_full.empty:
@@ -223,7 +248,7 @@ class QuantEngine:
         score_components = {} # 记录各项得分详情
         
         # --- Trend Logic (MA) ---
-        if 'MA' in selected_indicators:
+        if 'MA' in effective_indicators:
             trend_score = 0
             if latest['trend_dev'] > 0: trend_score += 20
             if latest['trend_dev'] > 0.15: trend_score -= 10 # 过热
@@ -232,7 +257,7 @@ class QuantEngine:
             total_score += trend_score
             
         # --- Momentum Logic (RSI) ---
-        if 'RSI' in selected_indicators:
+        if 'RSI' in effective_indicators:
             mom_score = 0
             # 根据风险偏好调整超买阈值
             risk_tolerance = user_config.get('risk_tolerance', 'Conservative')
@@ -244,17 +269,37 @@ class QuantEngine:
             total_score += mom_score
 
         # --- MACD Logic ---
-        if 'MACD' in selected_indicators:
+        if 'MACD' in effective_indicators:
             macd_score = 0
-            if latest['macd_hist'] > 0 and latest['macd_hist'] > latest['macd_hist']: # 动能增强
+            prev_macd_hist = df_full.iloc[-2]['macd_hist'] if len(df_full) >= 2 else latest['macd_hist']
+            if latest['macd_hist'] > 0 and latest['macd_hist'] > prev_macd_hist: # 动能增强
                  macd_score += 15
             elif latest['macd'] > 0: # 零轴上方
                  macd_score += 10
             score_components['MACD'] = macd_score
             total_score += macd_score
             
+        # --- KDJ Logic ---
+        if 'KDJ' in effective_indicators:
+            kdj_score = 0
+            current_j = latest.get('kdj_j', 50)
+            if current_j < 20: kdj_score += 15 # 超卖
+            elif current_j > 80: kdj_score -= 15 # 超买风险
+            score_components['KDJ'] = kdj_score
+            total_score += kdj_score
+            
+        # --- BOLL Logic ---
+        if 'BOLL' in effective_indicators:
+            boll_score = 0
+            # 价格在下轨附近 (-2个标准差)
+            if latest['close'] < latest['bb_lower'] * 1.02: boll_score += 15
+            # 价格在上轨上方
+            elif latest['close'] > latest['bb_upper']: boll_score -= 15
+            score_components['BOLL'] = boll_score
+            total_score += boll_score
+            
         # --- Volatility Logic ---
-        if 'Vol' in selected_indicators:
+        if 'VOL' in effective_indicators or 'VOLUME' in effective_indicators:
             vol_score = 0
             if latest['vol_ratio'] < 0.7: vol_score += 20 # Squeeze
             elif latest['vol_ratio'] > 2.0: vol_score -= 10 # High Risk

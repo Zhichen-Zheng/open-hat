@@ -22,13 +22,6 @@ def render_top_nav():
     # CSS to style the navigation bar specifically
     st.markdown("""
         <style>
-        /* Hide sidebar completely */
-        [data-testid="stSidebar"] {
-            display: none;
-        }
-        [data-testid="stSidebarCollapsedControl"] {
-            display: none;
-        }
         
         /* Top Nav Styling */
         div[data-testid="stHorizontalBlock"] > div[data-testid="column"] {
@@ -49,7 +42,7 @@ def render_top_nav():
         col1, col2, col3, col4, _ = st.columns([0.15, 0.15, 0.15, 0.15, 0.4])
         
         with col1:
-            st.page_link("Home.py", label=T.get('home_title', 'Home'))
+            st.page_link("1_首页.py", label=T.get('nav_home', 'Home'))
         
         with col2:
             st.page_link("pages/2_监控面板.py", label=T.get('card_monitor_title', 'Monitor'))

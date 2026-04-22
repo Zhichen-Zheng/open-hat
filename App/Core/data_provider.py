@@ -48,15 +48,18 @@ class DataFactory:
         优先读取本地文件，失败则联网下载，再失败则生成随机数据。
         """
         # 1. 尝试读取本地 CSV (优先)
-        # 定义可能的路径列表 (兼容不同运行目录)
-        possible_paths = [
-            "../../Pt.1 Quant Assist/data/raw/yahoo_daily.csv",
-            "Platform_Web/Pt.1 Quant Assist/data/raw/yahoo_daily.csv",
-            "data/raw/yahoo_daily.csv",
-            "yahoo_daily.csv",
-            # 绝对路径兜底 (根据当前文件位置推断)
-            os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(__file__))), "Pt.1 Quant Assist/data/raw/yahoo_daily.csv")
-        ]
+        # 修复: 只有请求腾讯数据时才使用这个硬编码的 CSV，否则直接去 yfinance 拉取对应的代码
+        is_tencent = "00700" in stock_code or stock_code == "0700.HK"
+        possible_paths = []
+        if is_tencent:
+            possible_paths = [
+                "../../Pt.1 Quant Assist/data/raw/yahoo_daily.csv",
+                "Platform_Web/Pt.1 Quant Assist/data/raw/yahoo_daily.csv",
+                "data/raw/yahoo_daily.csv",
+                "yahoo_daily.csv",
+                # 绝对路径兜底
+                os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(__file__))), "Pt.1 Quant Assist/data/raw/yahoo_daily.csv")
+            ]
         
         for p in possible_paths:
             # 处理相对路径
@@ -91,11 +94,14 @@ class DataFactory:
         # 2. 本地没有，尝试 Yahoo Finance 下载 (次选)
         print(f"[DataFactory] Local CSV not found. Downloading {stock_code} from Yahoo Finance...")
         try:
-            # yfinance 需要标准代码格式 (e.g. 0700.HK)
-            # 简单处理：如果是 00700.HK -> 0700.HK (Yahoo有时需要去零)
-            # 但 Yahoo 对于港股通常是 0700.HK
-            ticker_symbol = stock_code.replace("00700", "0700") if "00700" in stock_code else stock_code
-            
+            # yfinance 需要标准代码格式 (e.g. 0700.HK, 600519.SS)
+            if len(stock_code) == 6 and stock_code.isdigit():
+                ticker_symbol = f"{stock_code}.SS" if stock_code.startswith('6') else f"{stock_code}.SZ"
+            elif "00700" in stock_code:
+                ticker_symbol = "0700.HK"
+            else:
+                ticker_symbol = stock_code
+                
             ticker = yf.Ticker(ticker_symbol)
             df = ticker.history(period=period)
             

@@ -1,5 +1,0 @@
-@Platform_Web/Docs/Prompt/Prompt_Log.md @Platform_Web/Docs/Context/QMT_Bridge_Context.md 
-
-任务完成。请根据刚才的操作内容：
-1. **更新 Prompt Log**：在 `Prompt_Log.md` 顶部插入最新的交互记录（包含指令、时间、执行内容）。
-2. **更新 Context**：检查 `QMT_Bridge_Context.md`，如果有新的架构变更、关键决策或进度更新，请同步修改该文档。

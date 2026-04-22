@@ -12,7 +12,9 @@ from Core.engine import QuantEngine
 from Core.data_provider import DataFactory
 
 # --- Language Setup ---
-if 'language' not in st.session_state:
+if 'lang' in st.query_params:
+    st.session_state['language'] = st.query_params['lang']
+elif 'language' not in st.session_state:
     st.session_state['language'] = 'en'
 lang = st.session_state['language']
 
@@ -222,9 +224,12 @@ TRANS = {
 T = TRANS[lang]
 
 # --- Page Config ---
-st.set_page_config(page_title=T["title"], layout="wide")
+st.set_page_config(page_title=T["title"], layout="wide", initial_sidebar_state="collapsed")
 inject_custom_css() # Inject CSS
 render_top_nav()
+
+# --- 接收全局状态路由 ---
+current_code = st.session_state.get('global_stock_code', '600519')
 
 # --- State Management ---
 if 'show_report' not in st.session_state:
@@ -232,14 +237,32 @@ if 'show_report' not in st.session_state:
 if 'user_config' not in st.session_state:
     st.session_state['user_config'] = {}
 
+# --- Global Target Search (Relocated out of render function to survive errors) ---
+st.sidebar.title(T.get('nav_home', 'Global Navigation'))
+
+def on_trading_stock_change():
+    new_code = st.session_state['trading_stock_input'].strip()
+    if new_code:
+        st.session_state['global_stock_code'] = new_code
+
+if st.session_state.get('trading_stock_input') != current_code:
+    st.session_state['trading_stock_input'] = current_code
+
+st.sidebar.text_input(
+    "Target Security",
+    key="trading_stock_input",
+    help="Update global tracking target",
+    on_change=on_trading_stock_change
+)
+
 # --- Load Data ---
-@st.cache_data(ttl=3600)
 def load_data(stock_code):
     return DataFactory.get_daily_bars(stock_code)
 
-df = load_data("00700.HK")
-if df.empty:
-    st.error("Fatal Error: Unable to fetch data.")
+df = load_data(current_code)
+# 允许用户在发生错误时仍然可以通过刚刚渲染的侧边栏输入新的代码自救
+if df.empty or len(df) < 30:
+    st.warning(T.get("insufficient_data", f"⚠️ Data is insufficient for {current_code}. Please use the side panel to search for another ticker."))
     st.stop()
 
 # --- Analysis Helper Functions (Fully Localized) ---
@@ -696,6 +719,9 @@ def render_strategy_handbook(lang):
 
 # --- Part 1: Configuration Panel ---
 def render_config_panel():
+    st.sidebar.title(T.get('config', 'Strategy Configuration'))
+    st.sidebar.markdown("---")
+
     st.title(f"{T['config']}")
     st.markdown(T['config_subtitle'])
     
@@ -715,11 +741,17 @@ def render_config_panel():
             st.subheader(f"1. {T['indicators']}")
             st.caption(T['indicators_caption'])
             
-            sel_rsi = st.checkbox(T['lbl_rsi'], value=True)
-            sel_macd = st.checkbox(T['lbl_macd'], value=True)
-            sel_kdj = st.checkbox(T['lbl_kdj'], value=False)
-            sel_boll = st.checkbox(T['lbl_boll'], value=False)
-            sel_vol = st.checkbox(T['lbl_vol'], value=True)
+            # --- 彻底注入 Key, 解决跨页锁死 ---
+            def get_chk_val(key_name, default_val):
+                if key_name not in st.session_state:
+                    st.session_state[key_name] = default_val
+                return st.session_state[key_name]
+
+            sel_rsi = st.checkbox(T['lbl_rsi'], value=get_chk_val('trading_chk_rsi', True), key='trading_chk_rsi')
+            sel_macd = st.checkbox(T['lbl_macd'], value=get_chk_val('trading_chk_macd', True), key='trading_chk_macd')
+            sel_kdj = st.checkbox(T['lbl_kdj'], value=get_chk_val('trading_chk_kdj', False), key='trading_chk_kdj')
+            sel_boll = st.checkbox(T['lbl_boll'], value=get_chk_val('trading_chk_boll', False), key='trading_chk_boll')
+            sel_vol = st.checkbox(T['lbl_vol'], value=get_chk_val('trading_chk_vol', True), key='trading_chk_vol')
             
             indicators = []
             if sel_rsi: indicators.append('RSI')
@@ -742,7 +774,8 @@ def render_config_panel():
                 T['horizon_label'],
                 ["Short-term (Swing)", "Mid-term (Trend)"],
                 index=1,
-                format_func=format_horizon
+                format_func=format_horizon,
+                key="config_horizon"
             )
             
             st.subheader(f"4. {T['capital']}")
@@ -768,16 +801,16 @@ def render_config_panel():
                 'target_atr': target_mult
             }
             st.session_state['show_report'] = True
-            st.rerun()
 
     # Reuse Strategy Handbook
     render_strategy_handbook(lang)
 
 # --- Part 2: Report Panel ---
 def render_report_panel():
-    if st.button(f"🔙 {T['back']}"):
+    def on_back():
         st.session_state['show_report'] = False
-        st.rerun()
+        
+    st.button(f"🔙 {T['back']}", on_click=on_back)
         
     config = st.session_state['user_config']
     
@@ -791,7 +824,7 @@ def render_report_panel():
     # --- Header ---
     h_col1, h_col2 = st.columns([3, 1])
     with h_col1:
-        st.title(f"{T['title']} - 00700.HK")
+        st.title(f"{T['title']} - {current_code}")
         
         # Localized Caption
         if lang == 'zh':
@@ -945,7 +978,8 @@ def render_report_panel():
     render_strategy_handbook(lang)
 
 # --- Main Routing ---
+if not st.session_state['show_report']:
+    render_config_panel()
+
 if st.session_state['show_report']:
     render_report_panel()
-else:
-    render_config_panel()

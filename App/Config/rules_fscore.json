@@ -1,0 +1,94 @@
+{
+  "fscore_rules": [
+    {
+      "indicator_id": "F1_ROA",
+      "category": "Profitability",
+      "name": "Return on Assets",
+      "formula": "net_profit / total_assets",
+      "required_metrics": ["net_profit", "total_assets"],
+      "rule_type": "positive",
+      "weight": 1.0,
+      "description": "净利润大于0 (Net profit is positive)"
+    },
+    {
+      "indicator_id": "F2_CFO",
+      "category": "Profitability",
+      "name": "Operating Cash Flow",
+      "formula": "operating_cash_flow",
+      "required_metrics": ["operating_cash_flow"],
+      "rule_type": "positive",
+      "weight": 1.0,
+      "description": "经营活动现金流大于0 (CFO is positive)"
+    },
+    {
+      "indicator_id": "F3_ROA_CHANGE",
+      "category": "Profitability",
+      "name": "Change in ROA",
+      "formula": "current(net_profit / total_assets) - prev(net_profit / total_assets)",
+      "required_metrics": ["net_profit", "total_assets"],
+      "rule_type": "increase_from_prev",
+      "weight": 1.0,
+      "description": "当期资产回报率大于上期 (Current ROA > Previous ROA)"
+    },
+    {
+      "indicator_id": "F4_ACCRUALS",
+      "category": "Profitability",
+      "name": "Accruals",
+      "formula": "operating_cash_flow - net_profit",
+      "required_metrics": ["net_profit", "operating_cash_flow"],
+      "rule_type": "positive",
+      "weight": 1.0,
+      "description": "经营现金流大于净利润 (CFO > Net Profit)"
+    },
+    {
+      "indicator_id": "F5_LEVERAGE_CHANGE",
+      "category": "Leverage_Liquidity_Source",
+      "name": "Change in Leverage",
+      "formula": "prev(total_liabilities / total_assets) - current(total_liabilities / total_assets)",
+      "required_metrics": ["total_liabilities", "total_assets"],
+      "rule_type": "decrease_from_prev",
+      "weight": 1.0,
+      "description": "负债率较上期下降或持平 (Leverage ratio fell or remained flat)"
+    },
+    {
+      "indicator_id": "F6_LIQUIDITY_CHANGE",
+      "category": "Leverage_Liquidity_Source",
+      "name": "Change in Current Ratio",
+      "formula": "current(total_current_assets / total_current_liabilities) - prev(total_current_assets / total_current_liabilities)",
+      "required_metrics": ["total_current_assets", "total_current_liabilities"],
+      "rule_type": "increase_from_prev",
+      "weight": 1.0,
+      "description": "流动比率较上期上升 (Current ratio improved)"
+    },
+    {
+      "indicator_id": "F7_EQUITY_ISSUANCE",
+      "category": "Leverage_Liquidity_Source",
+      "name": "Change in Share Capital",
+      "formula": "prev(total_share_capital) - current(total_share_capital)",
+      "required_metrics": ["total_share_capital"],
+      "rule_type": "no_increase_from_prev",
+      "weight": 1.0,
+      "description": "未发行新股/股本未增加 (No equity issuance)"
+    },
+    {
+      "indicator_id": "F8_MARGIN_CHANGE",
+      "category": "Operating_Efficiency",
+      "name": "Change in Gross Margin",
+      "formula": "current((operating_revenue - operating_cost) / operating_revenue) - prev((operating_revenue - operating_cost) / operating_revenue)",
+      "required_metrics": ["operating_revenue", "operating_cost"],
+      "rule_type": "increase_from_prev",
+      "weight": 1.0,
+      "description": "毛利率较上期上升 (Gross margin improved)"
+    },
+    {
+      "indicator_id": "F9_TURNOVER_CHANGE",
+      "category": "Operating_Efficiency",
+      "name": "Change in Asset Turnover",
+      "formula": "current(operating_revenue / total_assets) - prev(operating_revenue / total_assets)",
+      "required_metrics": ["operating_revenue", "total_assets"],
+      "rule_type": "increase_from_prev",
+      "weight": 1.0,
+      "description": "资产周转率较上期上升 (Asset turnover improved)"
+    }
+  ]
+}
